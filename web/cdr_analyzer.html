@@ -1,4 +1,8 @@
 <title>מנתח שיחות</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0d7468">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <meta name="claude:search" content="A Hebrew page that analyzes an Android phone call log exported by SMS Backup & Restore (calls-*.xml). It shows the busiest hour, top contacts by talk time, calls by weekday and week, response time to missed calls and which missed calls were not returned. Several overlapping backups can be merged and saved as one archive file. Files are read in the browser only.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -959,4 +963,9 @@ const savedItems = store.load();
 if (savedItems && applyItems(savedItems)) { lastItems = savedItems; refreshRemember(true); }
 else { store.clear(); refreshRemember(false); useDemoPhone(); } // nothing saved, or what was saved is unusable: start clean
 refreshAdd();
+
+// On the website the page installs as an app and opens offline. Not inside claude.ai, and not from a local file.
+if ("serviceWorker" in navigator && location.protocol === "https:" && !window.claude) {
+  navigator.serviceWorker.register("sw.js").catch(() => { /* the page works the same without it */ });
+}
 </script>

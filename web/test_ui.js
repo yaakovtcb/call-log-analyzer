@@ -55,6 +55,24 @@ const ok = (name) => console.log("ok  -", name, ++n && "");
   for (const id of ["demo", "maxext", "maxextwrap"]) assert.strictEqual(w.document.getElementById(id), null, "leftover element #" + id);
   ok("no CDR leftovers on the page");
 
+  // 2c) installable app: the manifest, its icons and everything the service worker caches exist and fit
+  const mfHref = w.document.querySelector('link[rel="manifest"]')?.getAttribute("href");
+  assert.ok(mfHref, "page links a manifest");
+  const mf = JSON.parse(fs.readFileSync(path.join(__dirname, mfHref), "utf8"));
+  assert.strictEqual(mf.display, "standalone");
+  assert.ok(fs.existsSync(path.join(__dirname, mf.start_url)), "start_url exists: " + mf.start_url);
+  for (const ic of mf.icons) {
+    const png = fs.readFileSync(path.join(__dirname, ic.src));
+    const [wd, ht] = ic.sizes.split("x").map(Number);
+    assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [wd, ht], ic.src + " is " + ic.sizes);
+  }
+  assert.ok(mf.icons.some((ic) => ic.sizes === "512x512") && mf.icons.some((ic) => ic.sizes === "192x192"), "192 and 512 icons");
+  const swText = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
+  const cached = JSON.parse(swText.match(/const FILES = (\[[^\]]*\])/)[1]);
+  for (const f of cached) assert.ok(fs.existsSync(path.join(__dirname, f)), "sw caches a missing file: " + f);
+  assert.ok(cached.includes(mf.start_url), "sw caches the start page");
+  ok("installable app files are in place");
+
   // 3) real call log through the file input
   fileInput(w, [fakeFile("calls-real.xml", realText)]);
   await tick();
