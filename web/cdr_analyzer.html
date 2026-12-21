@@ -1,0 +1,962 @@
+<title>מנתח שיחות</title>
+<meta name="claude:search" content="A Hebrew page that analyzes an Android phone call log exported by SMS Backup & Restore (calls-*.xml). It shows the busiest hour, top contacts by talk time, calls by weekday and week, response time to missed calls and which missed calls were not returned. Several overlapping backups can be merged and saved as one archive file. Files are read in the browser only.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: single column "control room" strip - sources, filters, then the three answers.
+     Palette: switchboard teal on a faintly green paper; amber marks the peak hour only. */
+  :root {
+    --bg: #f2f3ef; --surface: #fbfbf8; --ink: #17201e; --muted: #5d6a66; --line: #d9ddd6;
+    --accent: #0d7468; --accent-ink: #ffffff; --peak: #b84f08; --warn: #8a5200; --warn-bg: #f7ebd0;
+    --font-ui: "Heebo", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    --font-num: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1514; --surface: #172120; --ink: #e6ede9; --muted: #98a8a2; --line: #2a3836;
+      --accent: #3dbba8; --accent-ink: #06201c; --peak: #f08a43; --warn: #e9b25a; --warn-bg: #2b2412;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1514; --surface: #172120; --ink: #e6ede9; --muted: #98a8a2; --line: #2a3836;
+    --accent: #3dbba8; --accent-ink: #06201c; --peak: #f08a43; --warn: #e9b25a; --warn-bg: #2b2412;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 16px; line-height: 1.5;
+    padding-block: 20px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  main { max-width: 720px; margin-inline: auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: 1.6rem; margin: 0; line-height: 1.2; text-wrap: balance; }
+  h2 { font-size: 1rem; margin: 0 0 10px; letter-spacing: .02em; color: var(--muted); font-weight: 500; }
+  .lede { margin: 4px 0 0; color: var(--muted); font-size: .95rem; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, .filebtn {
+    font: inherit; font-weight: 500; min-height: 44px; padding: 0 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:focus-visible, .filebtn:focus-within, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .filebtn input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-size: .95rem; }
+  .check input { width: 20px; height: 20px; accent-color: var(--accent); }
+  .row { margin-top: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: .85rem; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+  .fine { font-size: .85rem; color: var(--muted); margin: 10px 0 0; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  label.f { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); min-width: 0; }
+  input[type=date], input[type=text], input[type=number] {
+    font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; min-height: 44px; padding: 0 10px; width: 100%; min-width: 0;
+  }
+  select {
+    font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; min-height: 44px; padding: 0 10px; width: 100%; min-width: 0;
+  }
+  select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  input.num { font-family: var(--font-num); }
+  .err { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; font-size: .9rem; margin-top: 10px; white-space: pre-line; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .tile .k { font-size: .85rem; color: var(--muted); }
+  .tile .v { font-family: var(--font-num); font-size: 1.7rem; font-weight: 500; direction: ltr; text-align: right; line-height: 1.25; }
+  .tile .s { font-size: .85rem; color: var(--muted); }
+  .hist { direction: ltr; display: grid; grid-template-columns: 3.2rem 1fr 3rem; column-gap: 8px; row-gap: 3px; align-items: center;
+    font-family: var(--font-num); font-size: .8rem; }
+  .hist.wide { grid-template-columns: 4.2rem 1fr 8.8rem; }
+  .hist.wide .h, .hist.wide .n { white-space: nowrap; }
+  .hist.wide .h { text-align: right; direction: rtl; font-family: var(--font-ui); font-size: .85rem; }
+  .hist .h { color: var(--muted); }
+  .hist .track { height: 14px; }
+  .hist .bar { height: 100%; background: var(--accent); border-radius: 0 3px 3px 0; min-width: 0; }
+  .hist .bar.peak { background: var(--peak); }
+  .hist .n { text-align: right; }
+  .hist .n.peak { color: var(--peak); font-weight: 500; }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { font-weight: 500; color: var(--muted); font-size: .85rem; }
+  tbody tr:last-child td { border-bottom: 0; }
+  ul.reasons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  ul.reasons li { display: flex; gap: 10px; align-items: baseline; }
+  ul.reasons .c { min-width: 3.5rem; text-align: left; font-family: var(--font-num); direction: ltr; }
+  .examples { margin: 12px 0 0; padding: 0; list-style: none; font-family: var(--font-num); font-size: .78rem; color: var(--muted);
+    direction: ltr; text-align: left; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+  .note { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; font-size: .9rem; }
+  textarea.md { width: 100%; min-height: 8rem; margin-top: 10px; font-family: var(--font-num); font-size: .8rem; direction: ltr;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  [hidden] { display: none !important; }
+</style>
+
+<main dir="rtl" lang="he">
+  <header>
+    <h1>מנתח שיחות</h1>
+    <p class="lede">השעה העמוסה, עם מי אתה מדבר הכי הרבה, ואילו שיחות עוד לא החזרת. לפי יומן השיחות של הטלפון.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="h-src">
+    <h2 id="h-src">מקור הנתונים</h2>
+    <div class="row">
+      <label class="filebtn primary" for="file">בחר קבצים
+        <input id="file" type="file" multiple>
+      </label>
+      <label class="filebtn" id="addwrap" for="addfile" hidden>הוסף קובץ
+        <input id="addfile" type="file" multiple>
+      </label>
+      <button id="demophone" type="button">דמו</button>
+    </div>
+    <div class="row">
+      <label class="check" for="remember"><input id="remember" type="checkbox"> זכור את הקובץ בדפדפן הזה</label>
+      <button id="forget" type="button" hidden>שכח את הקובץ השמור</button>
+    </div>
+    <div class="chips" id="sources"></div>
+    <p class="fine" id="loadinfo" hidden></p>
+    <div class="row" id="archwrap" hidden>
+      <button id="savearchive" type="button">שמור ארכיון מאוחד</button>
+      <button id="copyarchive" type="button" hidden>העתק ארכיון</button>
+    </div>
+    <p class="fine" id="archmsg" hidden></p>
+    <p class="fine"><b>יומן השיחות של הטלפון (Android):</b> התקן את SMS Backup &amp; Restore, בחר Back up עם Call logs, ואז בחר כאן את הקובץ calls-….xml שנוצר. הטלפון שומר רק את השיחות האחרונות, אז להיסטוריה ארוכה יותר אפשר לבחור כמה גיבויים יחד, או לבחור אחד ואז להוסיף עוד עם "הוסף קובץ": שיחה שמופיעה ביותר מגיבוי אחד נספרת פעם אחת. אחרי שבחרת כמה גיבויים, "שמור ארכיון מאוחד" שומר את כל השיחות בקובץ אחד, ובפעם הבאה בוחרים רק אותו ואת הגיבוי החדש. ב-iPhone אין ייצוא מובנה של יומן שיחות.</p>
+    <p class="fine">הקבצים נקראים בדפדפן שלך בלבד ולא נשלחים לשום מקום. אם תסמן "זכור", העותק נשמר בדפדפן הזה בלבד ואפשר למחוק אותו בכל רגע. מומלץ לא לסמן במכשיר משותף.</p>
+    <div class="err" id="loaderr" hidden></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-flt">
+    <h2 id="h-flt">סינון והגדרות</h2>
+    <div class="fields">
+      <label class="f" for="from">מתאריך<input id="from" type="date"></label>
+      <label class="f" for="to">עד תאריך (כולל)<input id="to" type="date"></label>
+      <label class="f" for="tz">אזור זמן<input id="tz" class="num" type="text" autocomplete="off" spellcheck="false"></label>
+      <label class="f" for="who">איש קשר<select id="who"><option value="">כולם</option></select></label>
+      <label class="f" id="whomodewrap" for="whomode" hidden>סינון
+        <select id="whomode"><option value="without">בלי איש הקשר הזה</option><option value="only">רק איש הקשר הזה</option></select>
+      </label>
+    </div>
+    <div class="err" id="flterr" hidden></div>
+  </section>
+
+  <div id="results" style="display:flex;flex-direction:column;gap:16px"></div>
+</main>
+
+<script>
+// ===== LOGIC START (pure functions, no DOM) =====
+const MAX_EXAMPLES = 5;
+
+const fmtCache = new Map();
+function wallIn(date, tz) {
+  let f = fmtCache.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+    fmtCache.set(tz, f);
+  }
+  const p = Object.fromEntries(f.formatToParts(date).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, hour: parseInt(p.hour, 10) };
+}
+
+function filterDays(calls, from, to) {
+  return calls.filter((c) => (!from || c.day >= from) && (!to || c.day <= to));
+}
+
+function analyze(calls, isParty, topN = 10) {
+  const perHour = new Array(24).fill(0);
+  let total = 0;
+  const secs = new Map(), cnt = new Map();
+  for (const c of calls) {
+    perHour[c.hour]++;
+    total += c.seconds;
+    for (const p of new Set([c.src, c.dst])) {
+      if (!isParty(p)) continue;
+      secs.set(p, (secs.get(p) || 0) + c.seconds);
+      cnt.set(p, (cnt.get(p) || 0) + 1);
+    }
+  }
+  const peak = Math.max(...perHour);
+  const top = [...secs.keys()]
+    .sort((a, b) => secs.get(b) - secs.get(a) || (a < b ? -1 : 1))
+    .slice(0, topN)
+    .map((e) => ({ ext: e, calls: cnt.get(e), seconds: secs.get(e) }));
+  return {
+    perHour,
+    busiest: peak ? { hour: perHour.indexOf(peak), calls: peak } : null,
+    avg: calls.length ? total / calls.length : null,
+    top,
+  };
+}
+
+function fmtDur(sec) {
+  const t = Math.round(sec), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  const p = (x) => String(x).padStart(2, "0");
+  return h ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
+}
+
+// ---- demo data: realistic in structure, no real records ----
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---- phone call log (Android "SMS Backup & Restore" calls-*.xml) ----
+const ME = "me";
+const PRIVATE_LABEL = "חסוי";
+
+function normPhone(raw) {
+  const t = (raw ?? "").trim();
+  const d = t.replace(/\D/g, "");
+  if (!d || t === "-1" || t === "-2") return PRIVATE_LABEL;
+  if (d.startsWith("00972")) return "0" + d.slice(5);
+  if (t.startsWith("+")) return d.startsWith("972") ? "0" + d.slice(3) : "+" + d;
+  return d;
+}
+
+function xmlDecode(s) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e) => {
+    const l = e.toLowerCase();
+    if (l === "amp") return "&"; if (l === "lt") return "<"; if (l === "gt") return ">";
+    if (l === "quot") return '"'; if (l === "apos") return "'";
+    const cp = l[1] === "x" ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10);
+    try { return String.fromCodePoint(cp); } catch { return m; }
+  });
+}
+
+function isPhoneLog(text) {
+  return /<calls[\s>]/.test(text.slice(0, 4000)) || /<call\s[^>]*\bduration=/.test(text.slice(0, 4000));
+}
+
+// text -> [{line, attrs}], line = line of the <call ...> tag
+function parseCallTags(text) {
+  const out = [];
+  const tag = /<call\s([^>]*?)\/?>/g;
+  let m, lastIdx = 0, line = 1;
+  while ((m = tag.exec(text))) {
+    for (let i = lastIdx; i < m.index; i++) if (text.charCodeAt(i) === 10) line++;
+    lastIdx = m.index;
+    const attrs = {};
+    const at = /([\w:-]+)\s*=\s*"([^"]*)"/g;
+    let a;
+    while ((a = at.exec(m[1]))) attrs[a[1]] = xmlDecode(a[2]);
+    out.push({ line, attrs });
+  }
+  return out;
+}
+
+// Android call types: 1 incoming, 2 outgoing, 3 missed, 4 voicemail, 5 rejected, 6 blocked, 7 answered elsewhere
+function ingestPhone(entries, tz) {
+  const out = { calls: [], unanswered: [], rowsRead: 0, skipped: new Map(), examples: [], names: new Map() };
+  let file = null;
+  const skip = (line, reason, attrs) => {
+    out.skipped.set(reason, (out.skipped.get(reason) || 0) + 1);
+    if (out.examples.length < MAX_EXAMPLES)
+      out.examples.push(`${file ? file + ":" : ""}${line}: ${reason}: ${Object.values(attrs).join(",").slice(0, 70)}`);
+  };
+  for (const { line, attrs, file: f } of entries) {
+    file = f ?? null;
+    out.rowsRead++;
+    const ms = Number((attrs.date ?? "").trim());
+    if (!attrs.date || !Number.isFinite(ms) || ms <= 0 || isNaN(new Date(ms))) { skip(line, "invalid date", attrs); continue; }
+    const ds = (attrs.duration ?? "").trim();
+    if (!ds) { skip(line, "missing duration", attrs); continue; }
+    if (!/^\d+$/.test(ds)) { skip(line, "invalid duration", attrs); continue; }
+    const type = parseInt(attrs.type, 10);
+    if (![1, 2, 3, 4, 5, 6, 7].includes(type)) { skip(line, "unknown call type", attrs); continue; }
+    if (type === 4 || type === 7) continue; // voicemail / answered on another device: not a call of this phone
+    const seconds = parseInt(ds, 10);
+    const number = normPhone(attrs.number);
+    const name = (attrs.contact_name ?? "").trim();
+    if (name && !/^\(?unknown\)?$/i.test(name) && number !== PRIVATE_LABEL) out.names.set(number, name);
+    const when = wallIn(new Date(ms), tz);
+    const outgoing = type === 2;
+    const base = { day: when.day, hour: when.hour, ms, party: number, assumed: false, src: outgoing ? ME : number, dst: outgoing ? number : ME, dir: outgoing ? "out" : "in" };
+    if (seconds > 0 && (type === 1 || type === 2)) out.calls.push({ ...base, seconds });
+    else out.unanswered.push({ ...base, type });
+  }
+  return out;
+}
+
+// ---- phone demo: a made-up call log in the same XML shape ----
+function demoPhoneXML(n = 420, seed = 7) {
+  const rnd = makeRng(seed);
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  const people = [
+    ["אמא", "0541234567"], ["אבא", "0521234568"], ["דנה", "0501234569"], ["יוסי", "0543344556"], ["נועה", "0587766554"],
+    ["משרד", "035551234"], ["רופא משפחה", "046661234"], ["אחי", "0529988776"], ["עמית", "0501122334"], ["מוסך", "049991234"],
+    ["שירה", "0545566778"], ["הדס", "0583344112"],
+  ];
+  const w = people.map((_, i) => 1 / Math.pow(i + 1, 0.9));
+  const wsum = w.reduce((a, b) => a + b, 0);
+  const pickPerson = () => { let r = rnd() * wsum; for (let i = 0; i < people.length; i++) { r -= w[i]; if (r < 0) return people[i]; } return people[0]; };
+  const hourW = [0,0,0,0,0,0,1,3,5,6,6,5,5,5,5,6,7,9,10,12,10,6,3,1];
+  const hsum = hourW.reduce((a, b) => a + b, 0);
+  const pickHour = () => { let r = rnd() * hsum; for (let i = 0; i < 24; i++) { r -= hourW[i]; if (r < 0) return i; } return 19; };
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const [name, num] = pickPerson();
+    const dayOffset = Math.floor(rnd() * 28);
+    const ms = Date.UTC(2026, 9, 12 + dayOffset, pickHour() - 2, Math.floor(rnd() * 60), Math.floor(rnd() * 60)); // UTC+2
+    const r = rnd();
+    const type = r < 0.42 ? 2 : r < 0.75 ? 1 : r < 0.93 ? 3 : 2; // some outgoing calls go unanswered (duration 0)
+    const dur = type === 3 || r >= 0.93 ? 0 : Math.max(3, Math.floor(Math.exp(4.4 + 1.0 * gauss())));
+    const shown = rnd() < 0.5 ? "+972" + num.slice(1) : num.slice(0, 3) + "-" + num.slice(3);
+    let attrs = `number="${shown}" duration="${dur}" date="${ms}" type="${type}" contact_name="${esc(name)}"`;
+    if (rnd() < 0.02) attrs = `number="${shown}" duration="x" date="${ms}" type="${type}" contact_name="${esc(name)}"`;
+    lines.push(`  <call ${attrs} />`);
+  }
+  return `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<calls count="${n}">\n${lines.join("\n")}\n</calls>\n`;
+}
+
+// ---- weekday and week breakdown (days are 'YYYY-MM-DD' in the analysis time zone; week starts on Sunday) ----
+const DOW_HE = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+const DOW_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const ymd = (day) => day.split("-").map(Number);
+const dowOf = (day) => { const [y, m, d] = ymd(day); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); };
+const isoOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const weekStart = (day) => { const [y, m, d] = ymd(day); return isoOf(Date.UTC(y, m - 1, d - dowOf(day))); };
+
+// calls/seconds per weekday, plus how many of each weekday fall in the covered range, so the average per day is fair
+function byWeekday(calls) {
+  const n = new Array(7).fill(0), s = new Array(7).fill(0), occ = new Array(7).fill(0);
+  if (calls.length) {
+    let min = calls[0].day, max = calls[0].day;
+    for (const c of calls) { const k = dowOf(c.day); n[k]++; s[k] += c.seconds; if (c.day < min) min = c.day; if (c.day > max) max = c.day; }
+    const [y, m, d] = ymd(min);
+    for (let t = Date.UTC(y, m - 1, d), end = Date.parse(max + "T00:00:00Z"); t <= end; t += 86400000) occ[new Date(t).getUTCDay()]++;
+  }
+  return { calls: n, seconds: s, occ, avg: n.map((x, i) => (occ[i] ? x / occ[i] : 0)) };
+}
+
+// one row per week from the first to the last week with calls; weeks without calls are kept as zeros
+function byWeek(calls) {
+  const mp = new Map();
+  for (const c of calls) {
+    const w = weekStart(c.day);
+    const r = mp.get(w) || { week: w, calls: 0, seconds: 0 };
+    r.calls++; r.seconds += c.seconds; mp.set(w, r);
+  }
+  const keys = [...mp.keys()].sort();
+  if (!keys.length) return [];
+  const out = [];
+  for (let t = Date.parse(keys[0] + "T00:00:00Z"), end = Date.parse(keys[keys.length - 1] + "T00:00:00Z"); t <= end; t += 7 * 86400000) {
+    const k = isoOf(t);
+    out.push(mp.get(k) || { week: k, calls: 0, seconds: 0 });
+  }
+  return out;
+}
+
+// ---- missed calls nobody called back ----
+// A missed incoming call (type 3) from a number is "pending" unless a later contact with that number exists:
+// any answered call in either direction, or any outgoing attempt (even unanswered).
+// Rejected/blocked calls (types 5, 6) are deliberate and ignored. Private numbers cannot be called back, so they are only counted.
+function pendingMissed(answered, unanswered) {
+  const lastContact = new Map();
+  const bump = (p, ms) => { if (!(lastContact.get(p) >= ms)) lastContact.set(p, ms); };
+  for (const c of answered) bump(c.party, c.ms);
+  for (const c of unanswered) if (c.dir === "out") bump(c.party, c.ms);
+  const pending = new Map();
+  let privateCount = 0;
+  for (const c of unanswered) {
+    if (c.dir !== "in" || c.type !== 3) continue;
+    if (c.party === PRIVATE_LABEL) { privateCount++; continue; }
+    if (lastContact.get(c.party) > c.ms) continue;
+    const r = pending.get(c.party) || { party: c.party, count: 0, firstMs: c.ms, lastMs: c.ms };
+    r.count++;
+    r.firstMs = Math.min(r.firstMs, c.ms);
+    r.lastMs = Math.max(r.lastMs, c.ms);
+    pending.set(c.party, r);
+  }
+  return { list: [...pending.values()].sort((a, b) => b.lastMs - a.lastMs), privateCount };
+}
+
+// the pending list is computed on ALL data (a call-back after the range still counts); the range and contact filter only choose what to show
+function filterPending(list, tz, from, to, who, mode) {
+  return list.filter((r) => {
+    const day = wallIn(new Date(r.lastMs), tz).day;
+    if ((from && day < from) || (to && day > to)) return false;
+    return !who || (r.party === who) === (mode === "only");
+  });
+}
+
+function fmtWhen(ms, tz) {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+
+// ---- response time: how long a missed call waited until it was resolved ----
+// A streak starts at the first missed call from a number and ends at the next contact:
+//   'callback' = I called (answered or not), 'reached' = they called again and I answered, 'pending' = still open.
+// Several misses in a row are one streak, measured from the FIRST miss. Private numbers are left out.
+function missedStreaks(answered, unanswered) {
+  const ev = [];
+  for (const c of answered) ev.push({ party: c.party, ms: c.ms, kind: c.dir === "in" ? "reach" : "call" });
+  for (const c of unanswered) {
+    if (c.dir === "out") ev.push({ party: c.party, ms: c.ms, kind: "call" });
+    else if (c.type === 3 && c.party !== PRIVATE_LABEL) ev.push({ party: c.party, ms: c.ms, kind: "miss" });
+  }
+  const rank = { call: 0, reach: 0, miss: 1 }; // at the same instant a contact does not resolve a miss (same rule as pendingMissed)
+  ev.sort((a, b) => a.ms - b.ms || rank[a.kind] - rank[b.kind]);
+  const open = new Map(), out = [];
+  for (const e of ev) {
+    if (e.kind === "miss") { if (!open.has(e.party)) open.set(e.party, e.ms); }
+    else if (open.has(e.party)) {
+      out.push({ party: e.party, startMs: open.get(e.party), endMs: e.ms, kind: e.kind === "call" ? "callback" : "reached" });
+      open.delete(e.party);
+    }
+  }
+  for (const [party, startMs] of open) out.push({ party, startMs, endMs: null, kind: "pending" });
+  return out.sort((a, b) => a.startMs - b.startMs);
+}
+
+function filterStreaks(list, tz, from, to, who, mode) {
+  return list.filter((s) => {
+    const day = wallIn(new Date(s.startMs), tz).day;
+    if ((from && day < from) || (to && day > to)) return false;
+    return !who || (s.party === who) === (mode === "only");
+  });
+}
+
+function responseStats(streaks) {
+  const cb = streaks.filter((s) => s.kind === "callback").map((s) => s.endMs - s.startMs).sort((a, b) => a - b);
+  const n = cb.length;
+  const median = n ? (n % 2 ? cb[(n - 1) / 2] : (cb[n / 2 - 1] + cb[n / 2]) / 2) : null;
+  const within = (ms) => (n ? cb.filter((x) => x <= ms).length / n : null);
+  return {
+    total: streaks.length, callbacks: n,
+    reached: streaks.filter((s) => s.kind === "reached").length,
+    pending: streaks.filter((s) => s.kind === "pending").length,
+    medianMs: median, within1h: within(3600000), within24h: within(86400000),
+  };
+}
+
+function fmtSpan(ms) {
+  const m = ms / 60000;
+  if (m < 1) return "פחות מדקה";
+  if (m < 60) return `${Math.round(m)} דק׳`;
+  const h = m / 60;
+  if (h < 48) return `${h < 10 ? h.toFixed(1) : Math.round(h)} שעות`;
+  return `${Math.round(h / 24)} ימים`;
+}
+function fmtSpanEn(ms) {
+  const m = ms / 60000;
+  return m < 120 ? `${Math.round(m)} min` : m < 2880 ? `${(m / 60).toFixed(1)} h` : `${(m / 1440).toFixed(1)} days`;
+}
+
+// The phone keeps only its latest calls, so building a longer history means loading several backups, and they overlap.
+// The same (date, number, duration, type) is the same call: keep the first copy, count the rest.
+function dedupeEntries(entries) {
+  const seen = new Set(), out = [];
+  for (const e of entries) {
+    const a = e.attrs;
+    const key = [(a.date ?? "").trim(), normPhone(a.number), (a.duration ?? "").trim(), (a.type ?? "").trim()].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(e);
+  }
+  return { entries: out, duplicates: entries.length - out.length };
+}
+
+// first and last day that the call-log entries cover, in the analysis zone (entries with a bad date are ignored)
+function coveredPeriod(entries, tz) {
+  let min = Infinity, max = -Infinity;
+  for (const { attrs } of entries) {
+    const ms = Number((attrs.date ?? "").trim());
+    if (attrs.date && Number.isFinite(ms) && ms > 0) { if (ms < min) min = ms; if (ms > max) max = ms; }
+  }
+  return min === Infinity ? null : { from: wallIn(new Date(min), tz).day, to: wallIn(new Date(max), tz).day };
+}
+
+function xmlAttr(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+    .replace(/\r/g, "&#13;").replace(/\n/g, "&#10;").replace(/\t/g, "&#9;");
+}
+
+// merged call-log entries -> one file in the SMS Backup & Restore shape (newest first, attributes kept as read),
+// so the history the phone has already dropped survives in a single file the page can load again
+function toCallsXML(entries) {
+  const sorted = [...entries].sort((x, y) => (Number(y.attrs.date) || 0) - (Number(x.attrs.date) || 0));
+  const lines = sorted.map(({ attrs }) => "  <call " + Object.entries(attrs).map(([k, v]) => `${k}="${xmlAttr(v)}"`).join(" ") + " />");
+  return `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<calls count="${sorted.length}">\n${lines.join("\n")}\n</calls>\n`;
+}
+
+// .txt because pages may only offer common file types; the page recognizes the file by its content, not its name
+function archiveName(period) {
+  return period ? `calls-archive-${period.from.replace(/-/g, "")}-${period.to.replace(/-/g, "")}.txt` : "calls-archive.txt";
+}
+
+// what the browser gave back from storage -> [{name, text}] or null if it is not exactly that
+function parseSaved(raw) {
+  if (!raw) return null;
+  let items;
+  try { items = JSON.parse(raw); } catch { return null; }
+  const ok = Array.isArray(items) && items.length > 0 && items.every((i) => i && typeof i.name === "string" && typeof i.text === "string");
+  return ok ? items.map((i) => ({ name: i.name, text: i.text })) : null;
+}
+
+// keep only calls with a party ('only') or drop them ('without'); works for extensions and phone contacts
+function filterParty(calls, party, mode) {
+  return calls.filter((c) => (c.src === party || c.dst === party) === (mode === "only"));
+}
+
+function toMarkdown(info) {
+  const { source, a, load, shown, range, tz, names, unanswered, wd, wk } = info;
+  const L = [`# Phone call log report: ${source}`, "", `- Entries read: **${load.rowsRead}**`,
+    `- Answered calls: **${shown}**`, `- Unanswered / missed: **${unanswered}**`];
+  L.push(`- Skipped: **${[...load.skipped.values()].reduce((x, y) => x + y, 0)}**`, `- Time zone: ${tz}`);
+  if (range) L.push(`- Date range: ${range}`);
+  if (info.partyFilter) L.push(`- Contact filter: ${info.partyFilter}`);
+  if (info.period) L.push(`- Log covers: ${info.period.from} to ${info.period.to}`);
+  if (info.dupes) L.push(`- Duplicates merged across backups: ${info.dupes}`);
+  L.push("");
+  if (!a.busiest) { L.push("No valid calls found."); return L.join("\n") + "\n"; }
+  const h = String(a.busiest.hour).padStart(2, "0");
+  const label = (e) => (names && names.get(e.ext) ? `${names.get(e.ext)} (${e.ext})` : e.ext);
+  L.push(`- Busiest hour of day: **${h}:00-${h}:59** (${a.busiest.calls} calls)`,
+    `- Average call length: **${fmtDur(a.avg)}** (${a.avg.toFixed(1)} s)`, "",
+    `## Top ${a.top.length} contacts by talk time`, "", "| # | Contact | Calls | Total time | Avg |", "|--:|-----------|------:|-----------:|----:|");
+  a.top.forEach((e, i) => L.push(`| ${i + 1} | ${label(e)} | ${e.calls} | ${fmtDur(e.seconds)} | ${fmtDur(e.seconds / e.calls)} |`));
+  if (wd) {
+    L.push("", "## Calls by weekday", "", "| Day | Calls | Per day | Talk time |", "|-----|------:|--------:|----------:|");
+    DOW_EN.forEach((n, i) => L.push(`| ${n} | ${wd.calls[i]} | ${wd.avg[i].toFixed(1)} | ${fmtDur(wd.seconds[i])} |`));
+  }
+  if (wk && wk.length) {
+    const last = wk.slice(-12);
+    L.push("", `## Last ${last.length} weeks (week starts Sunday)`, "", "| Week of | Calls | Talk time |", "|---------|------:|----------:|");
+    last.forEach((w) => L.push(`| ${w.week} | ${w.calls} | ${fmtDur(w.seconds)} |`));
+  }
+  if (info.response) {
+    const s = info.response;
+    L.push("", "## Response time to missed calls", "",
+      `- Missed-call streaks: ${s.total} (called back: ${s.callbacks}, they reached me first: ${s.reached}, still open: ${s.pending})`);
+    if (s.callbacks) L.push(`- Median time to call back: **${fmtSpanEn(s.medianMs)}**`,
+      `- Called back within 1 hour: ${Math.round(s.within1h * 100)}%, within 24 hours: ${Math.round(s.within24h * 100)}%`);
+  }
+  if (info.pending) {
+    L.push("", `## Missed calls not called back (${info.pending.length} numbers)`, "",
+      "| Contact | Missed since last contact | Last missed |", "|---------|--------------------------:|-------------|");
+    info.pending.slice(0, 20).forEach((r) => L.push(`| ${names && names.get(r.party) ? names.get(r.party) + " (" + r.party + ")" : r.party} | ${r.count} | ${fmtWhen(r.lastMs, tz)} |`));
+    if (info.privateMissed) L.push("", `Plus ${info.privateMissed} missed calls from private numbers (cannot be called back).`);
+  }
+  if (load.skipped.size) {
+    L.push("", "## Skipped rows", "");
+    for (const [r, n] of [...load.skipped].sort((x, y) => y[1] - x[1])) L.push(`- ${n} x ${r}`);
+  }
+  return L.join("\n") + "\n";
+}
+// ===== LOGIC END =====
+
+// ===== UI =====
+const $ = (id) => document.getElementById(id);
+const state = { rows: [], names: [], label: "", dupes: 0, real: false };
+const deviceTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } })();
+
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+const numSpan = (t, cls = "") => el("span", { class: ("num " + cls).trim(), text: String(t) });
+const showErr = (id, msg) => { const n = $(id); n.hidden = !msg; n.textContent = msg || ""; };
+
+function render() {
+  const out = $("results");
+  out.replaceChildren();
+  showErr("flterr", "");
+  const tz = $("tz").value.trim() || deviceTz;
+  try { new Intl.DateTimeFormat("en-CA", { timeZone: tz }); }
+  catch { showErr("flterr", `אזור זמן לא מוכר: ${tz}. דוגמה: Asia/Jerusalem`); return; }
+  const from = $("from").value, to = $("to").value;
+  if (from && to && from > to) { showErr("flterr", "תאריך ההתחלה אחרי תאריך הסיום."); return; }
+  // what was loaded: period covered and duplicates merged across backups
+  const period = coveredPeriod(state.rows, tz);
+  const info = $("loadinfo");
+  info.replaceChildren();
+  if (period) info.append("היומן מכסה ", numSpan(period.from), " עד ", numSpan(period.to), ".");
+  if (state.dupes) info.append(" ", numSpan(state.dupes), " רשומות שהופיעו ביותר מגיבוי אחד נספרו פעם אחת.");
+  info.hidden = !info.childNodes.length;
+  updateArchive();
+
+  const isParty = (n) => n !== ME;
+  const load = ingestPhone(state.rows, tz);
+  const names = load.names;
+  const inRange = filterDays(load.calls, from, to);
+  const unansweredInRange = filterDays(load.unanswered, from, to);
+  syncWho(analyze(inRange, isParty, 15).top, names); // choices come from the date range, not from the contact filter
+  const who = $("who").value, whoMode = $("whomode").value;
+  const shown = who ? filterParty(inRange, who, whoMode) : inRange;
+  const unanswered = who ? filterParty(unansweredInRange, who, whoMode) : unansweredInRange;
+  const whoLabel = who ? `${whoMode === "only" ? "רק" : "בלי"} ${names.get(who) || who}` : "";
+  const a = analyze(shown, isParty);
+  const pend = pendingMissed(load.calls, load.unanswered);
+  const pending = filterPending(pend.list, tz, from, to, who, whoMode);
+  const resp = responseStats(filterStreaks(missedStreaks(load.calls, load.unanswered), tz, from, to, who, whoMode));
+  const skippedTotal = [...load.skipped.values()].reduce((x, y) => x + y, 0);
+  const assumed = shown.filter((c) => c.assumed).length;
+
+  // answers
+  const tiles = el("section", { class: "panel", "aria-label": "תוצאות" });
+  const grid = el("div", { class: "tiles" });
+  if (!a.busiest) {
+    grid.append(el("p", { text: "לא נמצאו שיחות שנענו בטווח שנבחר." }));
+  } else {
+    const hh = String(a.busiest.hour).padStart(2, "0");
+    grid.append(
+      el("div", { class: "tile" }, el("div", { class: "k", text: "השעה העמוסה ביום" }),
+        el("div", { class: "v" }, `${hh}:00–${hh}:59`), el("div", { class: "s" }, numSpan(a.busiest.calls), " שיחות")),
+      el("div", { class: "tile" }, el("div", { class: "k", text: "אורך שיחה ממוצע" }),
+        el("div", { class: "v", text: fmtDur(a.avg) }), el("div", { class: "s" }, numSpan(a.avg.toFixed(1)), " שניות")),
+    );
+    const nIn = shown.filter((c) => c.dir === "in").length, nOut = shown.length - nIn;
+    const missedIn = unanswered.filter((c) => c.dir === "in" && c.type === 3).length;
+    const noAns = unanswered.filter((c) => c.dir === "out").length;
+    const refused = unanswered.filter((c) => c.type === 5 || c.type === 6).length;
+    grid.append(
+      el("div", { class: "tile" }, el("div", { class: "k", text: "שיחות שנענו" }),
+        el("div", { class: "v", text: String(shown.length) }),
+        el("div", { class: "s" }, numSpan(nIn), " נכנסות · ", numSpan(nOut), " יוצאות")),
+      el("div", { class: "tile" }, el("div", { class: "k", text: "ללא מענה" }),
+        el("div", { class: "v", text: String(unanswered.length) }),
+        el("div", { class: "s" }, numSpan(missedIn), " שלא נענו · ", numSpan(noAns), " יוצאות בלי מענה · ", numSpan(refused), " נדחו או נחסמו")),
+    );
+  }
+  tiles.append(grid);
+  if (whoLabel) tiles.append(el("p", { class: "fine", text: `מסונן: ${whoLabel}` }));
+  out.append(tiles);
+  if (!a.busiest) return renderSkipped(out, load, skippedTotal, assumed);
+
+  // histogram
+  const hist = el("section", { class: "panel", "aria-label": "שיחות לפי שעה" }, el("h2", { text: "שיחות לפי שעה ביום" }));
+  const hg = el("div", { class: "hist", role: "img", "aria-label": `היסטוגרמה: השעה העמוסה ${String(a.busiest.hour).padStart(2, "0")}:00` });
+  const peak = a.busiest.calls;
+  a.perHour.forEach((n, h) => {
+    const isPeak = h === a.busiest.hour;
+    const w = n === 0 ? 0 : Math.max(1, (n / peak) * 100);
+    const bar = el("div", { class: "bar" + (isPeak ? " peak" : "") });
+    bar.style.width = w + "%";
+    hg.append(el("div", { class: "h", text: String(h).padStart(2, "0") + ":00" }), el("div", { class: "track" }, bar),
+      el("div", { class: "n" + (isPeak ? " peak" : ""), text: String(n) }));
+  });
+  hist.append(hg);
+  out.append(hist);
+
+  // weekday
+  const wd = byWeekday(shown), wk = byWeek(shown);
+  const wdMax = Math.max(...wd.avg);
+  const wdRows = DOW_HE.map((name, i) => ({
+    label: name, value: wd.avg[i], peak: wd.avg[i] === wdMax && wdMax > 0,
+    right: `${wd.calls[i]} · ${wd.avg[i].toFixed(1)}`,
+  }));
+  out.append(barSection("שיחות לפי יום בשבוע", wdRows, "המספרים: סה״כ שיחות · ממוצע ליום. הממוצע מחושב על כל הימים בטווח, גם ימים בלי שיחות, והעמודות לפיו."));
+
+  // weeks
+  const lastWeeks = wk.slice(-12);
+  const wkMax = Math.max(...lastWeeks.map((w) => w.calls));
+  const wkRows = lastWeeks.map((w) => {
+    const [, m, d] = w.week.split("-");
+    return { label: `${d}/${m}`, value: w.calls, peak: w.calls === wkMax && wkMax > 0, right: `${w.calls} · ${fmtDur(w.seconds)}` };
+  });
+  out.append(barSection(
+    wk.length > 12 ? `12 השבועות האחרונים (מתוך ${wk.length})` : `שיחות לפי שבוע (${wk.length})`, wkRows,
+    "תאריך = יום ראשון של השבוע. שיחות · זמן דיבור. השבוע הראשון והאחרון עשויים להיות חלקיים."));
+
+  // top contacts
+  const top = el("section", { class: "panel", "aria-label": "אנשי קשר מובילים" },
+    el("h2", { text: `${a.top.length} אנשי הקשר עם הכי הרבה זמן דיבור` }));
+  const tbody = el("tbody");
+  a.top.forEach((e, i) => {
+    const who = el("td", {});
+    if (names.has(e.ext)) who.append(el("span", { text: names.get(e.ext) + " " }), numSpan(e.ext));
+    else who.append(numSpan(e.ext));
+    tbody.append(el("tr", {}, el("td", {}, numSpan(i + 1)), who, el("td", {}, numSpan(e.calls)),
+      el("td", {}, numSpan(fmtDur(e.seconds))), el("td", {}, numSpan(fmtDur(e.seconds / e.calls)))));
+  });
+  const table = el("table", {},
+    el("thead", {}, el("tr", {}, ...["#", "איש קשר", "שיחות", "זמן כולל", "ממוצע"].map((t) => el("th", { scope: "col", text: t })))), tbody);
+  top.append(el("div", { class: "tablewrap" }, table));
+  out.append(top);
+
+  out.append(responseSection(resp), pendingSection(pending, pend.privateCount, names, tz));
+  renderSkipped(out, load, skippedTotal, assumed);
+
+  // copy
+  const range = from || to ? `${from || "…"} .. ${to || "…"}` : "";
+  const md = toMarkdown({ source: state.label, a, load, shown: shown.length, range, tz, names, unanswered: unanswered.length, wd, wk, partyFilter: whoLabel, period, dupes: state.dupes, response: resp, pending, privateMissed: pend ? pend.privateCount : 0 });
+  const copy = el("section", { class: "panel" });
+  const btn = el("button", { type: "button", id: "copybtn", text: "העתק דוח כ-Markdown" });
+  const ta = el("textarea", { class: "md", id: "mdout", readonly: "", "aria-label": "דוח Markdown" });
+  ta.hidden = true; ta.value = md;
+  btn.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(md); btn.textContent = "הועתק"; setTimeout(() => (btn.textContent = "העתק דוח כ-Markdown"), 1500); }
+    catch { ta.hidden = false; ta.focus(); ta.select(); btn.textContent = "סמן והעתק ידנית"; }
+  });
+  copy.append(btn, ta);
+  out.append(copy);
+}
+
+function responseSection(s) {
+  const sec = el("section", { class: "panel", "aria-label": "זמן תגובה" }, el("h2", { text: "זמן תגובה לשיחות שלא נענו" }));
+  if (!s.total) {
+    sec.append(el("p", { text: "אין שיחות שלא נענו בטווח שנבחר." }));
+    return sec;
+  }
+  const pct = (x) => (x == null ? "–" : Math.round(x * 100) + "%");
+  const grid = el("div", { class: "tiles" });
+  if (s.callbacks) {
+    grid.append(
+      el("div", { class: "tile" }, el("div", { class: "k", text: "חציון זמן עד שהחזרת" }), el("div", { class: "v", text: fmtSpan(s.medianMs) }),
+        el("div", { class: "s" }, "מתוך ", numSpan(s.callbacks), " פעמים שהחזרת")),
+      el("div", { class: "tile" }, el("div", { class: "k", text: "הוחזרו תוך שעה" }), el("div", { class: "v", text: pct(s.within1h) })),
+      el("div", { class: "tile" }, el("div", { class: "k", text: "הוחזרו תוך 24 שעות" }), el("div", { class: "v", text: pct(s.within24h) })),
+    );
+    sec.append(grid);
+  } else sec.append(el("p", { text: "בטווח הזה עוד לא החזרת אף שיחה שלא נענתה." }));
+  sec.append(el("p", { class: "fine" }, `${s.total} רצפים של שיחות שלא נענו: `, numSpan(s.callbacks), " הוחזרו על ידך, ",
+    numSpan(s.reached), " נסגרו כי הוא התקשר שוב ועניתי, ", numSpan(s.pending), " עדיין פתוחים."));
+  sec.append(el("p", { class: "fine", text: "רצף = כמה שיחות שלא נענו ברצף מאותו מספר. הזמן נמדד מהראשונה בו עד שהתקשרת (גם בלי מענה). החציון עמיד לחריגים יותר מהממוצע." }));
+  return sec;
+}
+
+const SHOW_PENDING = 20;
+function pendingSection(pending, privateCount, names, tz) {
+  const sec = el("section", { class: "panel", "aria-label": "שיחות שלא החזרת" },
+    el("h2", { text: `שיחות שלא החזרת (${pending.length})` }));
+  if (!pending.length) {
+    sec.append(el("p", { text: "אין שיחות שלא נענו וממתינות להחזרה בטווח שנבחר." }));
+  } else {
+    const now = Date.now();
+    const tbody = el("tbody");
+    for (const r of pending.slice(0, SHOW_PENDING)) {
+      const days = Math.floor((now - r.lastMs) / 86400000);
+      const who = el("td", {});
+      if (names.has(r.party)) who.append(el("span", { text: names.get(r.party) + " " }), numSpan(r.party));
+      else who.append(numSpan(r.party));
+      tbody.append(el("tr", {}, who, el("td", {}, numSpan(r.count)), el("td", {}, numSpan(fmtWhen(r.lastMs, tz))),
+        el("td", { text: days <= 0 ? "היום" : days === 1 ? "אתמול" : `לפני ${days} ימים` })));
+    }
+    const table = el("table", {},
+      el("thead", {}, el("tr", {}, ...["איש קשר", "ניסיונות", "אחרונה", "לפני"].map((t) => el("th", { scope: "col", text: t })))), tbody);
+    sec.append(el("div", { class: "tablewrap" }, table));
+    if (pending.length > SHOW_PENDING) sec.append(el("p", { class: "fine", text: `מוצגים ${SHOW_PENDING} האחרונים מתוך ${pending.length}.` }));
+  }
+  sec.append(el("p", { class: "fine", text:
+    "שיחה שלא נענתה נחשבת מוחזרת אם אחריה יצאה אליו שיחה כלשהי (גם בלי מענה), או שדיברתם. ניסיונות = שיחות שלא נענו מאז הקשר האחרון. שיחות שדחית או חסמת לא נספרות." }));
+  if (privateCount) sec.append(el("p", { class: "fine", text: `בנוסף ${privateCount} שיחות שלא נענו ממספר חסוי. אי אפשר לדעת אם החזרת אותן.` }));
+  return sec;
+}
+
+// (Re)build the contact dropdown only when its choices change, so an open dropdown keeps its state.
+function syncWho(choices, names) {
+  const sel = $("who");
+  const keys = choices.map((c) => c.ext).join("|");
+  if (sel.dataset.keys !== keys) {
+    const cur = sel.value;
+    sel.replaceChildren(
+      el("option", { value: "", text: "כולם" }),
+      ...choices.map((c, i) => el("option", { value: c.ext, text: `${i + 1}. ${names.get(c.ext) || c.ext}` })),
+    );
+    sel.dataset.keys = keys;
+    sel.value = choices.some((c) => c.ext === cur) ? cur : "";
+  }
+  $("whomodewrap").hidden = !sel.value;
+}
+
+// rows: [{label, value, right, peak}] -> a panel with horizontal bars scaled to the largest value
+function barSection(title, rows, note) {
+  const max = Math.max(...rows.map((r) => r.value), 0);
+  const sec = el("section", { class: "panel", "aria-label": title }, el("h2", { text: title }));
+  const g = el("div", { class: "hist wide" });
+  for (const r of rows) {
+    const bar = el("div", { class: "bar" + (r.peak ? " peak" : "") });
+    bar.style.width = (r.value <= 0 || max <= 0 ? 0 : Math.max(1, (r.value / max) * 100)) + "%";
+    g.append(el("div", { class: "h", text: r.label }), el("div", { class: "track" }, bar),
+      el("div", { class: "n" + (r.peak ? " peak" : ""), text: r.right }));
+  }
+  sec.append(g);
+  if (note) sec.append(el("p", { class: "fine", text: note }));
+  return sec;
+}
+
+function renderSkipped(out, load, skippedTotal, assumed) {
+  if (skippedTotal) {
+    const p = el("section", { class: "panel", "aria-label": "שורות שנזרקו" }, el("h2", { text: `שורות שנזרקו (${skippedTotal})` }));
+    const ul = el("ul", { class: "reasons" });
+    for (const [r, n] of [...load.skipped].sort((x, y) => y[1] - x[1]))
+      ul.append(el("li", {}, el("span", { class: "c", text: String(n) }), el("span", { class: "num", text: r })));
+    p.append(ul);
+    if (load.examples.length) p.append(el("ul", { class: "examples" }, ...load.examples.map((t) => el("li", { text: t }))));
+    out.append(p);
+  }
+  if (assumed) out.append(el("div", { class: "note", text: `ב-${assumed} שורות אין אזור זמן בחותמת הזמן. חושבו לפי אזור הזמן שנבחר.` }));
+}
+
+function setRows(rows, names, label) {
+  state.rows = rows; state.names = names; state.label = label;
+  const chips = $("sources");
+  chips.replaceChildren(...names.map((n) => el("span", { class: "chip", text: n })));
+  render();
+}
+
+// ---- save the merged history as one file ----
+// In claude.ai the page may not download by itself; it asks the viewer through the `downloads` capability.
+// Opened as a plain local file there is no `claude`, so a normal browser download is used instead.
+let saver = null; // (filename, text) -> Promise
+let saverState = "local"; // local | pending | ready | none
+if (window.claude && typeof window.claude.use === "function") {
+  saverState = "pending";
+  window.claude.use("downloads").then(
+    (d) => { if (d) { saver = (filename, data) => d.save({ filename, data }); saverState = "ready"; } else saverState = "none"; },
+    () => { saverState = "none"; });
+} else {
+  saver = async (filename, data) => {
+    const url = URL.createObjectURL(new Blob([data], { type: "text/plain" }));
+    const a = el("a", { href: url, download: filename });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+}
+function updateArchive() {
+  // shown whenever there is something to save; if saving is not possible here, the click says why and offers copy instead
+  $("archwrap").hidden = !(state.real && state.names.length > 1);
+  if ($("archwrap").hidden) { showErr("archmsg", ""); $("copyarchive").hidden = true; }
+}
+const archiveFor = () => ({ name: archiveName(coveredPeriod(state.rows, $("tz").value.trim() || deviceTz)), xml: toCallsXML(state.rows) });
+const COPY_HINT = (name) => `אפשר במקום זה ללחוץ "העתק ארכיון", לפתוח Notepad, להדביק (Ctrl+V) ולשמור בשם ${name} ב-Downloads.`;
+$("savearchive").addEventListener("click", async () => {
+  const { name, xml } = archiveFor();
+  const msg = $("archmsg");
+  if (!saver) {
+    msg.textContent = saverState === "pending" ? "העמוד עוד מתחבר לשמירת קבצים. נסה שוב בעוד כמה שניות."
+      : `השמירה לא זמינה בתצוגה הזו (downloads: ${saverState}). ${COPY_HINT(name)}`;
+    $("copyarchive").hidden = saverState === "pending";
+    msg.hidden = false;
+    return;
+  }
+  try {
+    await saver(name, xml); // called straight from the click, before any other await
+    // "saved" only means the file was handed to the browser, which can still drop it silently
+    msg.textContent = `נשלח לשמירה: ${name} עם ${state.rows.length} רשומות. בדוק שהוא הגיע ל-Downloads (Ctrl+J ב-Chrome). אם לא, ${COPY_HINT(name).replace(/^אפשר במקום זה /, "")}`;
+    $("copyarchive").hidden = false;
+  } catch (e) {
+    const code = (e && e.code) || "unknown";
+    msg.textContent = code === "declined" ? "" : code === "rate_limited" ? "חלון שמירה כבר פתוח. נסה שוב בעוד רגע."
+      : `לא ניתן לשמור קובץ כאן (${code}). ${COPY_HINT(name)}`;
+    $("copyarchive").hidden = code === "declined" || code === "rate_limited";
+  }
+  msg.hidden = !msg.textContent;
+});
+$("copyarchive").addEventListener("click", async () => {
+  const { name, xml } = archiveFor();
+  const msg = $("archmsg");
+  try { await navigator.clipboard.writeText(xml); msg.textContent = `הועתקו ${state.rows.length} רשומות. עכשיו Notepad → הדבק → שמירה בשם ${name}.`; }
+  catch { msg.textContent = "גם ההעתקה חסומה בתצוגה הזו. פתח את העמוד בלשונית נפרדת ב-Chrome ונסה שוב."; }
+  msg.hidden = false;
+});
+
+function useDemoPhone() {
+  showErr("loaderr", "");
+  state.dupes = 0; state.real = false;
+  $("tz").value = "Etc/GMT-2"; // the demo log is written in UTC+2
+  const entries = parseCallTags(demoPhoneXML()).map((e) => ({ ...e, file: null }));
+  setRows(entries, ["דמו: יומן שיחות מזויף"], "demo phone log");
+}
+
+$("demophone").addEventListener("click", useDemoPhone);
+
+// items: [{name, text}] -> loads the call logs among them. A file that is not a call log is reported and left out.
+// Returns true when something was loaded.
+function applyItems(items, preErrors = []) {
+  const rows = [], names = [], errors = [...preErrors];
+  for (const { name, text } of items) {
+    if (!isPhoneLog(text)) { errors.push(`${name}: זה לא יומן שיחות. צריך קובץ calls-….xml מ-SMS Backup & Restore, או ארכיון שנשמר כאן.`); continue; }
+    const entries = parseCallTags(text).map((x) => ({ ...x, file: items.length > 1 ? name : null }));
+    if (!entries.length) errors.push(`${name}: לא נמצאו שיחות בקובץ`);
+    else { rows.push(...entries); names.push(name); }
+  }
+  showErr("loaderr", errors.join("\n"));
+  if (!names.length) return false;
+  if ($("tz").value === "Etc/GMT-2") $("tz").value = deviceTz;
+  const merged = dedupeEntries(rows);
+  state.dupes = merged.duplicates; state.real = true;
+  showErr("archmsg", "");
+  setRows(merged.entries, names, names.join(", "));
+  return true;
+}
+
+// ---- optional "remember my file in this browser" (off by default; the page works without it) ----
+const SAVE_KEY = "cdr-analyzer.saved.v1";
+const MAX_SAVE_CHARS = 4000000;
+let lastItems = null; // what the user loaded from files (never the demo)
+const store = {
+  load() { try { return parseSaved(localStorage.getItem(SAVE_KEY)); } catch { return null; } },
+  clear() { try { localStorage.removeItem(SAVE_KEY); } catch { /* storage may be blocked */ } },
+  save(items) {
+    if (items.reduce((s, i) => s + i.text.length, 0) > MAX_SAVE_CHARS) return "הקבצים גדולים מדי לשמירה בדפדפן. הם נטענו רק הפעם.";
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(items)); return ""; }
+    catch { return "הדפדפן לא מאפשר לשמור כאן. הקבצים נטענו רק הפעם."; }
+  },
+};
+function refreshRemember(saved) {
+  $("forget").hidden = !saved;
+  $("remember").checked = saved;
+}
+
+// append = keep what is loaded and add these files (a file with the same name replaces the earlier copy)
+async function loadFiles(e, append) {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  const fresh = [], errors = [];
+  for (const f of files) {
+    try { fresh.push({ name: f.name, text: await f.text() }); }
+    catch { errors.push(`${f.name}: לא ניתן לקרוא את הקובץ`); }
+  }
+  const names = new Set(fresh.map((i) => i.name));
+  const items = append && lastItems ? [...lastItems.filter((i) => !names.has(i.name)), ...fresh] : fresh;
+  if (applyItems(items, errors)) {
+    lastItems = items;
+    if ($("remember").checked) {
+      const problem = store.save(items);
+      if (problem) { showErr("loaderr", problem); refreshRemember(false); } else refreshRemember(true);
+    }
+  }
+  refreshAdd();
+}
+function refreshAdd() { $("addwrap").hidden = !(lastItems && state.real); }
+$("file").addEventListener("change", (e) => loadFiles(e, false));
+$("addfile").addEventListener("change", (e) => loadFiles(e, true));
+
+$("remember").addEventListener("change", () => {
+  if ($("remember").checked) {
+    if (!lastItems) { $("remember").checked = false; showErr("loaderr", "קודם בחר קובץ, ואז סמן לשמור אותו."); return; }
+    const problem = store.save(lastItems);
+    if (problem) { showErr("loaderr", problem); refreshRemember(false); } else refreshRemember(true);
+  } else {
+    store.clear(); refreshRemember(false);
+  }
+});
+$("forget").addEventListener("click", () => { store.clear(); lastItems = null; refreshRemember(false); useDemoPhone(); refreshAdd(); });
+$("demophone").addEventListener("click", refreshAdd);
+
+for (const id of ["from", "to", "tz", "who", "whomode"]) $(id).addEventListener("input", render);
+$("tz").value = deviceTz;
+const savedItems = store.load();
+if (savedItems && applyItems(savedItems)) { lastItems = savedItems; refreshRemember(true); }
+else { store.clear(); refreshRemember(false); useDemoPhone(); } // nothing saved, or what was saved is unusable: start clean
+refreshAdd();
+</script>
