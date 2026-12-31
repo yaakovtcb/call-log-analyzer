@@ -10,7 +10,8 @@ self.addEventListener("install", (e) => {
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SHARE_CACHE).map((k) => caches.delete(k))))
+    // only our own old versions: other apps on yaakovtcb.github.io (timer144) share this cache storage
+    .then((keys) => Promise.all(keys.filter((k) => k.startsWith("call-log-") && k !== CACHE && k !== SHARE_CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

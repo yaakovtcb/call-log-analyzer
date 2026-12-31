@@ -99,12 +99,14 @@ const ok = (name) => { passed++; console.log("ok  - " + name); };
   {
     const w = loadWorker({ online: true });
     await w.caches.open("call-log-v0");
+    await w.caches.open("timer144-v1"); // another app on the same github.io origin
     await (await w.caches.open("call-log-share")).put(SCOPE + "shared/0", new Response("x"));
     await w.run("activate").waited;
     const names = await w.caches.keys();
     assert.ok(!names.includes("call-log-v0"), "old cache removed");
     assert.ok(names.includes("call-log-share"), "shared files kept");
-    ok("activate cleans old caches and keeps shared files");
+    assert.ok(names.includes("timer144-v1"), "another app's cache on the same origin is left alone");
+    ok("activate cleans only its own old caches and keeps shared files");
   }
 
   // 4) offline: the page comes from the cache, ?shared=1 included; online: from the network
