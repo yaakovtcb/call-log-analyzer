@@ -1,7 +1,8 @@
 // Lets the installed app open without a connection.
 // Network first: online you always get the latest page; the cache is only the offline fallback.
-const CACHE = "call-log-v1";
-const FILES = ["cdr_analyzer.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const CACHE = "call-log-v2"; // bump when FILES changes
+const FILES = ["cdr_analyzer.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
+  "fonts/heebo-hebrew.woff2", "fonts/heebo-latin.woff2", "fonts/plexmono-400-latin.woff2", "fonts/plexmono-500-latin.woff2"];
 const SHARE_CACHE = "call-log-share"; // files shared from Android, until the page picks them up (same name in cdr_analyzer.html)
 
 self.addEventListener("install", (e) => {
@@ -34,7 +35,7 @@ async function receiveShare(req) {
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method === "POST" && new URL(req.url).pathname.endsWith("/share-target")) { e.respondWith(receiveShare(req)); return; }
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return; // fonts etc. go to the network as usual
+  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return; // other sites are left to the browser
   e.respondWith(
     fetch(req)
       .then((res) => {

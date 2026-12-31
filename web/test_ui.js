@@ -91,6 +91,19 @@ const ok = (name) => console.log("ok  -", name, ++n && "");
   assert.ok(html.includes('const SHARE_CACHE = "call-log-share"') && swText.includes('const SHARE_CACHE = "call-log-share"'), "page and sw use the same share cache");
   ok("installable app files are in place");
 
+  // 2d) nothing is loaded from another server: fonts sit in fonts/ and are cached for offline use
+  const external = [...w.document.querySelectorAll("link[href], script[src], img[src]")]
+    .map((el) => el.getAttribute("href") || el.getAttribute("src")).filter((u) => /^(https?:)?\/\//.test(u));
+  assert.deepStrictEqual(external, [], "page loads from another server");
+  const fontUrls = [...html.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1].replace(/["']/g, ""));
+  assert.ok(fontUrls.length >= 4, "fonts declared");
+  for (const u of fontUrls) {
+    assert.ok(!/^(https?:)?\/\//.test(u), "font from another server: " + u);
+    assert.strictEqual(fs.readFileSync(path.join(__dirname, u)).subarray(0, 4).toString(), "wOF2", u + " is a woff2 file");
+    assert.ok(cached.includes(u), "sw caches " + u);
+  }
+  ok("no other server is contacted; fonts are local and cached");
+
   // 3) real call log through the file input
   fileInput(w, [fakeFile("calls-real.xml", realText)]);
   await tick();
