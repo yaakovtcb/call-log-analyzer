@@ -930,6 +930,10 @@ async function loadFiles(e, append) {
     try { fresh.push({ name: f.name, text: await f.text() }); }
     catch { errors.push(`${f.name}: לא ניתן לקרוא את הקובץ`); }
   }
+  addItems(fresh, errors, append);
+}
+function addItems(fresh, errors, append) {
+  if (!fresh.length) { showErr("loaderr", errors.join("\n")); return; }
   const names = new Set(fresh.map((i) => i.name));
   const items = append && lastItems ? [...lastItems.filter((i) => !names.has(i.name)), ...fresh] : fresh;
   if (applyItems(items, errors)) {
@@ -963,6 +967,26 @@ const savedItems = store.load();
 if (savedItems && applyItems(savedItems)) { lastItems = savedItems; refreshRemember(true); }
 else { store.clear(); refreshRemember(false); useDemoPhone(); } // nothing saved, or what was saved is unusable: start clean
 refreshAdd();
+
+// "Share" on a calls-….xml in Android -> the installed app. sw.js keeps the shared files in this cache and opens ?shared=1.
+// They are added to what is already loaded (like "הוסף קובץ"), so sharing a new backup extends a remembered archive.
+const SHARE_CACHE = "call-log-share";
+async function takeShared() {
+  if (!new URLSearchParams(location.search).has("shared")) return;
+  history.replaceState(null, "", location.pathname); // a reload must not ask for the shared files again
+  const fresh = [], errors = [];
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    for (const req of await cache.keys()) {
+      const res = await cache.match(req);
+      fresh.push({ name: decodeURIComponent(res.headers.get("X-File-Name") || "shared.xml"), text: await res.text() });
+      await cache.delete(req);
+    }
+  } catch { errors.push("לא הצלחתי לקרוא את הקובץ ששותף. אפשר לבחור אותו עם \"בחר קבצים\"."); }
+  if (!fresh.length && !errors.length) errors.push("לא הגיע קובץ מהשיתוף. אפשר לנסות שוב, או לבחור אותו עם \"בחר קבצים\".");
+  addItems(fresh, errors, true);
+}
+takeShared();
 
 // On the website the page installs as an app and opens offline. Not inside claude.ai, and not from a local file.
 if ("serviceWorker" in navigator && location.protocol === "https:" && !window.claude) {

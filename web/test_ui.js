@@ -14,13 +14,26 @@ const logic = html.split("// ===== LOGIC START")[1].split("// ===== LOGIC END ==
 const realText = process.argv[2] ? fs.readFileSync(process.argv[2], "utf8") : new Function(logic + "\nreturn demoPhoneXML();")();
 const errors = [];
 
-function open(prefill) {
+// shared: files that sw.js left in the "call-log-share" cache after an Android share (opened with ?shared=1)
+function open(prefill, { url = "https://example.test/", shared = null } = {}) {
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => errors.push("jsdomError: " + (e.detail || e.message)));
   vc.on("error", (...a) => errors.push("console.error: " + a.join(" ")));
   return new JSDOM(html, {
-    runScripts: "dangerously", url: "https://example.test/", pretendToBeVisual: true, virtualConsole: vc,
-    beforeParse(w) { if (prefill) for (const [k, v] of Object.entries(prefill)) w.localStorage.setItem(k, v); },
+    runScripts: "dangerously", url, pretendToBeVisual: true, virtualConsole: vc,
+    beforeParse(w) {
+      if (prefill) for (const [k, v] of Object.entries(prefill)) w.localStorage.setItem(k, v);
+      if (shared) {
+        const entries = new Map(shared.map((f, i) => [`shared/${i}`, f]));
+        const cache = {
+          keys: async () => [...entries.keys()],
+          match: async (k) => { const f = entries.get(k); return f && { headers: { get: () => encodeURIComponent(f.name) }, text: async () => f.text }; },
+          delete: async (k) => entries.delete(k),
+        };
+        w.caches = { open: async (name) => { assert.strictEqual(name, "call-log-share"); return cache; } };
+        w.sharedLeft = () => entries.size;
+      }
+    },
   });
 }
 const text = (w, sel) => w.document.querySelector(sel)?.textContent ?? "";
@@ -71,6 +84,11 @@ const ok = (name) => console.log("ok  -", name, ++n && "");
   const cached = JSON.parse(swText.match(/const FILES = (\[[^\]]*\])/)[1]);
   for (const f of cached) assert.ok(fs.existsSync(path.join(__dirname, f)), "sw caches a missing file: " + f);
   assert.ok(cached.includes(mf.start_url), "sw caches the start page");
+  const st = mf.share_target;
+  assert.ok(st && st.method === "POST" && st.enctype === "multipart/form-data", "manifest has a file share target");
+  assert.ok(swText.includes(`endsWith("/${st.action}")`), "sw handles the share target address: " + st.action);
+  assert.ok(swText.includes(`form.getAll("${st.params.files[0].name}")`), "sw reads the shared field name");
+  assert.ok(html.includes('const SHARE_CACHE = "call-log-share"') && swText.includes('const SHARE_CACHE = "call-log-share"'), "page and sw use the same share cache");
   ok("installable app files are in place");
 
   // 3) real call log through the file input
@@ -251,6 +269,31 @@ const ok = (name) => console.log("ok  -", name, ++n && "");
   const chips = [...w.document.querySelectorAll("#sources .chip")].map((c) => c.textContent);
   assert.deepStrictEqual(chips, ["calls.xml"], "the call log still loads, the stray file is left out");
   ok("a file that is not a call log is reported and left out, without breaking the page");
+
+  // 9) Android "Share" into the installed app: sw.js left the file in a cache and opened ?shared=1
+  const shareUrl = "https://example.test/call-log-analyzer/web/cdr_analyzer.html?shared=1";
+  w = open(null, { url: shareUrl, shared: [{ name: "calls-shared.xml", text: realText }] }).window;
+  await tick();
+  assert.deepStrictEqual([...w.document.querySelectorAll("#sources .chip")].map((c) => c.textContent), ["calls-shared.xml"]);
+  assert.strictEqual(w.document.getElementById("loaderr").hidden, true, "no error: " + text(w, "#loaderr"));
+  assert.strictEqual(w.location.search, "", "?shared=1 is removed so a reload does not repeat it");
+  assert.strictEqual(w.sharedLeft(), 0, "the shared copy is deleted once read");
+  ok("a shared file opens straight in the page");
+
+  // sharing a new backup while an archive is remembered: both are loaded and merged
+  const rememberedItems = JSON.stringify([{ name: "calls-archive.txt", text: realText }]);
+  w = open({ "cdr-analyzer.saved.v1": rememberedItems }, { url: shareUrl, shared: [{ name: "calls-new.xml", text: realText }] }).window;
+  await tick();
+  assert.deepStrictEqual([...w.document.querySelectorAll("#sources .chip")].map((c) => c.textContent), ["calls-archive.txt", "calls-new.xml"]);
+  assert.ok(text(w, "#loadinfo").includes("נספרו פעם אחת"), "the overlap is merged and reported");
+  ok("a shared backup is added to the remembered archive");
+
+  // a share that brought nothing: the page says so and keeps working
+  w = open(null, { url: shareUrl, shared: [] }).window;
+  await tick();
+  assert.ok(text(w, "#loaderr").includes("לא הגיע קובץ מהשיתוף"), "empty share explained: " + text(w, "#loaderr"));
+  assert.ok(w.document.querySelector("#sources .chip").textContent.includes("דמו"), "demo still shown");
+  ok("an empty share is explained, the page keeps working");
 
   console.log(errors.length ? "\nSCRIPT ERRORS:\n" + errors.join("\n") : "\nno script errors");
   console.log(`${n} UI checks passed`);
